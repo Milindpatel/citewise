@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>citewise</title>
+<style>
+  :root {
+    --bg: #f6f5f1; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6a63; --line: #e3e1d9;
+    --accent: #0f6b5c; --accent-soft: #e2f0ec; --warn: #a14d00; --warn-soft: #fbeedd;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #151614; --panel: #1e1f1c; --ink: #ecebe5; --muted: #9c9b93; --line: #31322e;
+      --accent: #5cc2ad; --accent-soft: #17312b; --warn: #f0a45c; --warn-soft: #35260f; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+         background: var(--bg); color: var(--ink); }
+  header { display: flex; align-items: baseline; gap: 12px; padding: 20px 24px 8px; flex-wrap: wrap; }
+  header h1 { margin: 0; font-size: 20px; letter-spacing: -0.01em; }
+  header .tag { color: var(--muted); font-size: 13px; }
+  #health { margin-left: auto; font: 12px var(--mono); color: var(--muted); }
+  main { display: grid; grid-template-columns: 280px 1fr; gap: 16px; padding: 8px 24px 32px; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; padding: 8px 16px 24px; } }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px; }
+  .stack > * + * { margin-top: 16px; }
+  ul.cols { list-style: none; margin: 0; padding: 0; }
+  ul.cols li { padding: 8px 10px; border-radius: 6px; cursor: pointer; display: flex; justify-content: space-between; }
+  ul.cols li.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  ul.cols li span { color: var(--muted); font: 12px var(--mono); }
+  input, textarea, select, button { font: inherit; color: inherit; }
+  input, textarea, select { width: 100%; padding: 8px 10px; border: 1px solid var(--line);
+    border-radius: 6px; background: var(--bg); }
+  textarea { min-height: 90px; resize: vertical; font: 13px var(--mono); }
+  button { padding: 8px 14px; border: 0; border-radius: 6px; background: var(--accent); color: #fff;
+    cursor: pointer; font-weight: 600; }
+  @media (prefers-color-scheme: dark) { button { color: #0d1f1b; } }
+  button:disabled { opacity: .5; cursor: default; }
+  .row { display: flex; gap: 8px; }
+  .row > input { flex: 1; }
+  .row > select { width: auto; }
+  .answer { font-size: 17px; line-height: 1.55; margin: 4px 0 10px; }
+  .answer sup { color: var(--accent); font-weight: 700; font-size: 11px; }
+  .meta { display: flex; gap: 8px; flex-wrap: wrap; font: 12px var(--mono); }
+  .pill { padding: 2px 8px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); }
+  .pill.warn { background: var(--warn-soft); color: var(--warn); }
+  .passage { border-top: 1px solid var(--line); padding: 10px 0; font-size: 14px; }
+  .passage .src { font: 12px var(--mono); color: var(--muted); margin-bottom: 4px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 500; }
+  td.num { font-family: var(--mono); }
+  .muted { color: var(--muted); font-size: 13px; }
+  .err { color: var(--warn); font-size: 13px; }
+  .scroll { overflow-x: auto; }
+</style>
+</head>
+<body>
+<header>
+  <h1>citewise</h1>
+  <span class="tag">grounded answers with citations</span>
+  <span id="health">connecting…</span>
+</header>
+<main>
+  <div class="stack">
+    <section>
+      <h2>Collections</h2>
+      <ul class="cols" id="cols"></ul>
+      <form id="newcol" class="row" style="margin-top:10px">
+        <input name="name" placeholder="new collection" required>
+        <button>Add</button>
+      </form>
+    </section>
+    <section>
+      <h2>Add document</h2>
+      <form id="newdoc" class="stack">
+        <input name="title" placeholder="title" required>
+        <textarea name="content" placeholder="# Markdown content" required></textarea>
+        <button>Ingest</button>
+        <div id="docmsg" class="muted"></div>
+      </form>
+    </section>
+  </div>
+  <div class="stack">
+    <section>
+      <h2>Ask</h2>
+      <form id="ask" class="row">
+        <input name="q" placeholder="How quickly must on-call acknowledge a page?" required>
+        <select name="mode"><option>hybrid</option><option>bm25</option><option>vector</option></select>
+        <button>Ask</button>
+      </form>
+      <div id="result" style="margin-top:14px"></div>
+    </section>
+    <section>
+      <h2>Latest eval runs</h2>
+      <div class="scroll" id="evals"><p class="muted">No eval runs yet. Run <code>citewise eval examples/handbook-eval.json</code>.</p></div>
+    </section>
+  </div>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let current = null;
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, { headers: { "content-type": "application/json" }, ...opts });
+  const body = res.status === 204 ? null : await res.json();
+  if (!res.ok) throw new Error(typeof body?.detail === "string" ? body.detail : JSON.stringify(body?.detail));
+  return body;
+}
+
+async function loadHealth() {
+  try { const h = await api("/health");
+    $("#health").textContent = `v${h.version} · llm=${h.llm} · embedder=${h.embedder} · queue=${h.queue_depth}`;
+  } catch { $("#health").textContent = "api unreachable"; }
+}
+
+async function loadCollections() {
+  const cols = await api("/collections");
+  if (!current && cols.length) current = cols[0].id;
+  $("#cols").innerHTML = cols.length ? cols.map((c) =>
+    `<li data-id="${c.id}" class="${c.id === current ? "active" : ""}">${esc(c.name)}<span>${c.document_count} docs</span></li>`
+  ).join("") : `<li class="muted">none yet</li>`;
+  document.querySelectorAll("#cols li[data-id]").forEach((li) => li.onclick = () => {
+    current = Number(li.dataset.id); loadCollections(); });
+}
+
+async function loadEvals() {
+  const runs = await api("/eval-runs?limit=9");
+  if (!runs.length) return;
+  const f = (x) => x.toFixed(3);
+  $("#evals").innerHTML = `<table><tr><th>#</th><th>dataset</th><th>mode</th><th>recall@k</th><th>MRR</th><th>facts</th><th>abstain</th></tr>` +
+    runs.map((r) => `<tr><td class="num">${r.id}</td><td>${esc(r.dataset)}</td><td>${r.mode}</td><td class="num">${f(r.recall_at_k)}</td><td class="num">${f(r.mrr)}</td><td class="num">${f(r.fact_coverage)}</td><td class="num">${f(r.abstention_accuracy)}</td></tr>`).join("") + `</table>`;
+}
+
+$("#newcol").onsubmit = async (e) => {
+  e.preventDefault();
+  try { const c = await api("/collections", { method: "POST", body: JSON.stringify({ name: e.target.name.value }) });
+    current = c.id; e.target.reset(); loadCollections();
+  } catch (err) { alert(err.message); }
+};
+
+$("#newdoc").onsubmit = async (e) => {
+  e.preventDefault();
+  if (!current) return ($("#docmsg").textContent = "Create a collection first.");
+  try {
+    const r = await api(`/collections/${current}/documents`, { method: "POST",
+      body: JSON.stringify({ title: e.target.title.value, content: e.target.content.value }) });
+    $("#docmsg").textContent = r.job_id ? `Queued as job ${r.job_id}; the worker will index it.` : `Indexed into ${r.document.chunk_count} chunks.`;
+    e.target.reset(); loadCollections(); loadHealth();
+  } catch (err) { $("#docmsg").innerHTML = `<span class="err">${esc(err.message)}</span>`; }
+};
+
+$("#ask").onsubmit = async (e) => {
+  e.preventDefault();
+  if (!current) return;
+  const btn = e.target.querySelector("button"); btn.disabled = true;
+  try {
+    const a = await api(`/collections/${current}/ask`, { method: "POST",
+      body: JSON.stringify({ question: e.target.q.value, mode: e.target.mode.value }) });
+    const text = esc(a.answer).replace(/\[(\d+)\]/g, "<sup>[$1]</sup>");
+    const pills = [
+      `<span class="pill">confidence ${a.confidence.toFixed(2)}</span>`,
+      a.abstained ? `<span class="pill warn">abstained</span>` : a.grounded ? `<span class="pill">grounded</span>` : `<span class="pill warn">ungrounded</span>`,
+      ...a.warnings.map((w) => `<span class="pill warn">${esc(w)}</span>`),
+    ].join("");
+    const passages = a.passages.map((p, i) =>
+      `<div class="passage"><div class="src">[${i + 1}] ${esc(p.heading || p.document_title)} · bm25 #${p.bm25_rank ?? "–"} · vector #${p.vector_rank ?? "–"} · coverage ${p.coverage.toFixed(2)}</div>${esc(p.text)}</div>`).join("");
+    $("#result").innerHTML = `<p class="answer">${text}</p><div class="meta">${pills}</div><div style="margin-top:10px">${passages}</div>`;
+  } catch (err) { $("#result").innerHTML = `<p class="err">${esc(err.message)}</p>`; }
+  btn.disabled = false;
+};
+
+loadHealth(); loadCollections(); loadEvals();
+</script>
+</body>
+</html>
