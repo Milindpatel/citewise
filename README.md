@@ -180,6 +180,36 @@ shows exactly where lexical signals stop working and gives a measurable target f
 neural embeddings or query rewriting. CI fails if hybrid drops below recall 0.9, MRR 0.9, fact
 coverage 0.75 or abstention accuracy 0.8.
 
+## Performance
+
+Answer latency with the offline providers (hashing embedder, extractive answerer, k=4), measured in
+December 2026 on a 4 vCPU Intel Xeon (2.10 GHz) cloud VM with 15 GB RAM, PostgreSQL 16 and one uvicorn
+worker. Each row covers the 31 eval questions, one warm-up pass, then 10 passes (310 requests over
+HTTP). The larger corpora add seeded synthetic filler documents to the 8 handbook documents.
+
+| Documents | Chunks | First ask after ingest | p50 (HTTP) | p95 (HTTP) |
+|---|---|---|---|---|
+| 8 (handbook) | 32 | 28 ms | 4.6 ms | 5.7 ms |
+| 508 | 1,498 | 525 ms | 51 ms | 75 ms |
+| 2,008 | 5,981 | 1.8 s | 187 ms | 245 ms |
+| 5,008 | 14,903 | 4.3 s | 478 ms | 615 ms |
+
+- Retrieval scores every chunk in Python, so latency grows linearly with the index (about 0.03 ms per
+  chunk at p50). This is the baseline the pgvector / ANN roadmap item should beat.
+- The first request after new documents arrive rebuilds the in-memory index for that process.
+- With an LLM provider, the model's response time adds to these figures. Set
+  `CITEWISE_LLM_PROVIDER=openai` (and a key or base URL) and run the same script to measure it.
+
+Reproduce:
+
+```bash
+pip install -e ".[dev]"
+python bench/bench_citewise.py --repo . --db sqlite:///./bench.db \
+  --distractors 0,500,2000,5000 --passes 10 --http
+```
+
+The table above used PostgreSQL; pass `--db postgresql+psycopg://USER:PASSWORD@HOST:5432/DB` to match it.
+
 ## Design decisions and trade-offs
 
 - **Postgres as the queue.** A `jobs` table with `SKIP LOCKED` gives transactional enqueue (the
