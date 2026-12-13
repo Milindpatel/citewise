@@ -65,4 +65,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build image
-        run: docker build -t citewise:ci .
+        run: docker compose build
+      - name: Image size budget
+        run: |
+          bytes=$(docker image inspect citewise:local --format '{{.Size}}')
+          mb=$((bytes / 1000 / 1000))
+          echo "citewise:local image: ${mb} MB (budget ${IMAGE_BUDGET_MB} MB)" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$mb" -le "$IMAGE_BUDGET_MB"
+        env:
+          IMAGE_BUDGET_MB: 300
+      - name: Start the stack, smoke test, measure
+        run: |
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          ASKS=50 bash bench/bench_docker.sh | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - name: Container logs
+        if: failure()
+        run: docker compose logs

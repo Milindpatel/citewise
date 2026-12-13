@@ -1,0 +1,72 @@
+# Local LLM option: answers from an Ollama chat model and embeddings from an Ollama embedding
+# model, both served inside the stack. Layer it on the base file:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.ollama.yml up -d --wait
+#
+# or put COMPOSE_FILE=docker-compose.yml:docker-compose.ollama.yml in .env and keep using plain
+# `docker compose up -d`. Models are downloaded once into the `ollama-models` volume; later starts
+# find them there and skip the download, so restarts are fast and work offline.
+# Switching embedders changes vector dimensions: start from a fresh database (`docker compose
+# down -v`) or re-ingest existing collections.
+
+x-ollama-env: &ollama-env
+  CITEWISE_DATABASE_URL: postgresql+psycopg://citewise:citewise@db:5432/citewise
+  CITEWISE_LLM_PROVIDER: openai
+  CITEWISE_EMBEDDER: openai
+  CITEWISE_OPENAI_BASE_URL: http://ollama:11434/v1
+  CITEWISE_OPENAI_API_KEY: ollama # Ollama ignores the key, but citewise requires one
+  CITEWISE_OPENAI_MODEL: ${OLLAMA_CHAT_MODEL:-qwen2.5:0.5b}
+  CITEWISE_OPENAI_EMBEDDING_MODEL: ${OLLAMA_EMBED_MODEL:-nomic-embed-text}
+  CITEWISE_EMBEDDING_DIM: ${OLLAMA_EMBED_DIM:-768}
+
+services:
+  ollama:
+    image: ollama/ollama:0.40.22
+    volumes:
+      - ollama-models:/root/.ollama
+    environment:
+      OLLAMA_KEEP_ALIVE: 24h # keep models loaded between questions
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+      start_interval: 1s
+    restart: unless-stopped
+
+  # One-shot job: pull each model only if the volume doesn't already have it, then exit 0.
+  ollama-pull:
+    image: ollama/ollama:0.40.22
+    volumes:
+      - ollama-models:/root/.ollama
+    environment:
+      OLLAMA_HOST: ollama:11434
+      CHAT_MODEL: ${OLLAMA_CHAT_MODEL:-qwen2.5:0.5b}
+      EMBED_MODEL: ${OLLAMA_EMBED_MODEL:-nomic-embed-text}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        for m in "$$EMBED_MODEL" "$$CHAT_MODEL"; do
+          if ollama show "$$m" >/dev/null 2>&1; then echo "cached: $$m"; else ollama pull "$$m"; fi
+        done
+    depends_on:
+      ollama:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    environment: *ollama-env
+    depends_on:
+      ollama-pull:
+        condition: service_completed_successfully
+
+  worker:
+    environment: *ollama-env
+    depends_on:
+      ollama-pull:
+        condition: service_completed_successfully
+
+volumes:
+  ollama-models:

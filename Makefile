@@ -1,4 +1,4 @@
-.PHONY: install lint test test-pg eval serve worker up down
+.PHONY: install lint test test-pg eval serve worker up up-ollama down bench-docker
 
 install:
 	python -m venv .venv && .venv/bin/pip install -e ".[dev]"
@@ -24,8 +24,13 @@ worker:
 	citewise worker
 
 up:
-	test -f .env || cp .env.example .env
-	docker compose up --build -d
+	docker compose up --build -d --wait
+
+up-ollama:
+	docker compose -f docker-compose.yml -f docker-compose.ollama.yml up --build -d --wait
 
 down:
 	docker compose down -v
+
+bench-docker:
+	bash bench/bench_docker.sh

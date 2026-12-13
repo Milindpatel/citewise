@@ -92,7 +92,8 @@ Request path for `POST /collections/{id}/ask`:
 ## Tech stack
 
 Python 3.12+, FastAPI, Pydantic v2, SQLAlchemy 2, PostgreSQL 17 (SQLite for local/dev), httpx,
-Typer, pytest, Ruff, mypy, Docker Compose, GitHub Actions.
+Typer, pytest, Ruff, mypy, Docker (multi-stage builds) and Compose, Ollama (optional local
+models), GitHub Actions.
 
 ## Quick start
 
@@ -113,9 +114,10 @@ citewise serve                                              # dashboard on http:
 
 ### Full stack with Docker (API + 2 workers + PostgreSQL)
 
+One command, no `.env` needed:
+
 ```bash
-cp .env.example .env
-docker compose up --build
+docker compose up -d --wait        # or: make up
 # open http://localhost:8000, or:
 curl -X POST localhost:8000/collections -H 'content-type: application/json' -d '{"name":"handbook"}'
 curl -X POST localhost:8000/collections/1/documents -H 'content-type: application/json' \
@@ -123,6 +125,10 @@ curl -X POST localhost:8000/collections/1/documents -H 'content-type: applicatio
 curl -X POST localhost:8000/collections/1/ask -H 'content-type: application/json' \
   -d '{"question":"How long does a canary run?"}'
 ```
+
+`--wait` returns once every container reports healthy. Copy `.env.example` to `.env` to change
+settings. To answer with local models instead of the offline providers, see
+[Docker](#docker) below.
 
 ### Using a real LLM
 
@@ -210,6 +216,64 @@ python bench/bench_citewise.py --repo . --db sqlite:///./bench.db \
 
 The table above used PostgreSQL; pass `--db postgresql+psycopg://USER:PASSWORD@HOST:5432/DB` to match it.
 
+## Docker
+
+The image and the Compose stack are built to start fast, stay small and tell you when they're
+ready.
+
+- **Multi-stage build** ([`Dockerfile`](Dockerfile)): dependencies install into a virtualenv in
+  a full `python:3.13` builder stage, which strips debug symbols from native extensions and
+  precompiles bytecode. The runtime stage is `python:3.13-slim` plus that virtualenv, running as
+  a non-root user. Dependencies sit in their own layer, so a code change rebuilds in seconds.
+- **Health checks everywhere** ([`docker-compose.yml`](docker-compose.yml)): PostgreSQL
+  (`pg_isready`), the API (`/health`, which also queries the database) and the workers (database
+  connection). Startup is ordered on them: db, then API (which creates the schema), then
+  workers. Checks poll every second while a container starts and every 3 to 15 seconds after.
+- **Local models, cached** ([`docker-compose.ollama.yml`](docker-compose.ollama.yml)): adds
+  Ollama with a chat model (`qwen2.5:0.5b` by default) and an embedding model
+  (`nomic-embed-text`), wired to citewise's OpenAI-compatible providers. A one-shot
+  `ollama-pull` job downloads each model into the `ollama-models` volume only if it isn't there
+  yet, and the API and workers wait for it, so restarts skip the download and work offline.
+
+```bash
+make up-ollama
+# same as: docker compose -f docker-compose.yml -f docker-compose.ollama.yml up -d --wait
+# or set COMPOSE_FILE=docker-compose.yml:docker-compose.ollama.yml in .env and use docker compose up
+```
+
+The Ollama image is a 3.5 GB download and the two default models add about 670 MB, once.
+
+### Measurements
+
+Measured in December 2026 with [`bench/bench_docker.sh`](bench/bench_docker.sh) (Docker 29.10,
+Compose 5.8) on a 4 vCPU Intel Xeon (2.10 GHz) cloud VM with 15 GB RAM, offline providers,
+median of three runs. "Before" is the previous single-stage Dockerfile and Compose file.
+
+| | Before | After |
+|---|---|---|
+| Image size, uncompressed (python:3.13-slim itself is 178 MB) | 313 MB | **278 MB** |
+| Image size, compressed (what a registry pull downloads) | 73.8 MB | **66.3 MB** |
+| `docker compose up --wait` from nothing until all containers healthy | never: workers stayed unhealthy, `--wait` failed after 66 s | **5.8 s** |
+| Same, with volumes kept (warm restart) | never | **5.7 s** (5.7 to 7.3) |
+| API container start to first `200` on `/health` | 1.3 s | 1.3 s |
+| Rebuild after changing one source file (old file reinstalled every dependency) | 19.5 s | **7.4 s** |
+
+Memory after ingesting the 8 sample documents through the queue and answering 200 questions:
+API 73 MiB, each worker 59 MiB, PostgreSQL 27 MiB (about 220 MiB for the whole stack).
+
+- The old workers inherited the image's HTTP health check, but workers don't serve HTTP, so they
+  were always reported unhealthy. Workers now have their own check.
+- Polling health checks every second during startup (`start_interval`) took the stack from
+  13.7 s to 5.8 s; the same checks then settle to their normal interval.
+- Not measured yet: the Ollama stack (first start with model downloads, cached restart, memory).
+  Its services, health checks and startup order were tested, but the model registry couldn't be
+  reached from the benchmark machine. Run
+  `COMPOSE="docker compose -f docker-compose.yml -f docker-compose.ollama.yml" bash bench/bench_docker.sh`
+  to measure it.
+
+CI builds the image, fails if it grows past a 300 MB budget, then starts the stack, runs the
+smoke test and benchmark above, and writes the numbers to the job summary.
+
 ## Design decisions and trade-offs
 
 - **Postgres as the queue.** A `jobs` table with `SKIP LOCKED` gives transactional enqueue (the
@@ -257,6 +321,7 @@ src/citewise/
   static/         dashboard
 examples/         sample corpus and eval dataset
 tests/            unit and integration tests
+bench/            latency benchmark and Docker stack benchmark
 ```
 
 ## License
