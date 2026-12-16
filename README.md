@@ -251,7 +251,8 @@ median of three runs. "Before" is the previous single-stage Dockerfile and Compo
 
 | | Before | After |
 |---|---|---|
-| Image size, uncompressed (python:3.13-slim itself is 178 MB) | 313 MB | **278 MB** |
+| Files inside the image (python:3.13-slim itself is 114 MB) | 211 MB | **184 MB** |
+| Image on disk, per `docker image ls` | 313 MB | **278 MB** |
 | Image size, compressed (what a registry pull downloads) | 73.8 MB | **66.3 MB** |
 | `docker compose up --wait` from nothing until all containers healthy | never: workers stayed unhealthy, `--wait` failed after 66 s | **5.8 s** |
 | Same, with volumes kept (warm restart) | never | **5.7 s** (5.7 to 7.3) |
@@ -271,8 +272,8 @@ API 73 MiB, each worker 59 MiB, PostgreSQL 27 MiB (about 220 MiB for the whole s
   `COMPOSE="docker compose -f docker-compose.yml -f docker-compose.ollama.yml" bash bench/bench_docker.sh`
   to measure it.
 
-CI builds the image, fails if it grows past a 300 MB budget, then starts the stack, runs the
-smoke test and benchmark above, and writes the numbers to the job summary.
+CI builds the image, fails if the files inside it grow past a 200 MB budget, then starts the
+stack, runs the smoke test and benchmark above, and writes the numbers to the job summary.
 
 ## Design decisions and trade-offs
 

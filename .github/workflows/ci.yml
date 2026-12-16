@@ -67,13 +67,15 @@ jobs:
       - name: Build image
         run: docker compose build
       - name: Image size budget
+        # Counts the files inside the image. `docker image inspect .Size` can't be used: it reports
+        # the compressed size on some storage drivers and the unpacked size on others.
         run: |
-          bytes=$(docker image inspect citewise:local --format '{{.Size}}')
+          bytes=$(docker run --rm --user 0 --entrypoint du citewise:local -sxb / | cut -f1)
           mb=$((bytes / 1000 / 1000))
-          echo "citewise:local image: ${mb} MB (budget ${IMAGE_BUDGET_MB} MB)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "citewise:local files: ${mb} MB (budget ${IMAGE_BUDGET_MB} MB)" | tee -a "$GITHUB_STEP_SUMMARY"
           test "$mb" -le "$IMAGE_BUDGET_MB"
         env:
-          IMAGE_BUDGET_MB: 300
+          IMAGE_BUDGET_MB: 200
       - name: Start the stack, smoke test, measure
         run: |
           echo '```' >> "$GITHUB_STEP_SUMMARY"

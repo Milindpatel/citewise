@@ -17,8 +17,9 @@ now() { python3 -c 'import time; print(time.time())'; }
 since() { python3 -c "import sys; print(f'{float(sys.argv[2]) - float(sys.argv[1]):.1f}')" "$1" "$(now)"; }
 
 $COMPOSE build --quiet
-bytes=$(docker image inspect "$IMAGE" --format '{{.Size}}')
-echo "image ${IMAGE}: $((bytes / 1000 / 1000)) MB"
+# Size of the files inside the image, the same on every storage driver.
+bytes=$(docker run --rm --user 0 --entrypoint du "$IMAGE" -sxb / | cut -f1)
+echo "image ${IMAGE}: $((bytes / 1000 / 1000)) MB of files"
 
 # 1) Cold start: no containers, no volumes. Includes PostgreSQL's first-time initdb.
 $COMPOSE down -v --remove-orphans >/dev/null 2>&1 || true
